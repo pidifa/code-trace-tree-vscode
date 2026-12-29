@@ -12,7 +12,7 @@ description: >
   is expected for this skill; do not refuse that path as "outside the workspace."
   Read SKILL.md only; do not explore scripts/ or references/ unless a skill op fails critically.
 metadata:
-  version: "1"
+  version: "2"
 ---
 
 # Code Trace Tree
@@ -257,7 +257,7 @@ For many mutating calls, use `--no-refresh` on each, then one `request_refresh.p
 - Locator (**required**): `--file` + `--line` + `--content` for LINE (substring of that line is OK); `--file` for FILE/DIRECTORY. Or positional `FILE LINE CONTENT`, or path.
 - `--parent-id <uuid>` (**optional**): Parent node UUID; repeat rootward → immediate parent (preferred). Omit for root.
 - `--parent <json>` (**optional**): JSON parent path (do not combine with `--parent-id`).
-- `--trace-name <text>` (**optional**): Trace point label.
+- `--trace-name <text>` (**optional**): Trace point label. Include a type prefix (e.g. `def:`, `call:`, `api:`, `db:`, `cache:`, `mq:`) as part of the name per the [type prefix convention](#type-prefix-convention-for-trace-point-names).
 - `--description <text>` (**optional**): Description.
 - `--type <LINE|FILE|DIRECTORY>` (**optional**): Type override (default: LINE).
 
@@ -424,14 +424,14 @@ Stdout is JSON (`indent=2`, UTF-8). Errors print `ERROR: …` on stderr and exit
 python "<Agent Skill Path>/code-trace-tree/scripts/trace_tree.py" search
 python "<Agent Skill Path>/code-trace-tree/scripts/trace_tree.py" search --project /path/to/project
 python "<Agent Skill Path>/code-trace-tree/scripts/trace_tree.py" --project /path/to/project search
-python "<Agent Skill Path>/code-trace-tree/scripts/trace_tree.py" ensure --file src/A.java --line 42 --content '.handleEmailTriggerRequest(' --trace-name 'handleEmail'
-python "<Agent Skill Path>/code-trace-tree/scripts/trace_tree.py" ensure --file src/A.java --line 10 --content 'void methodA() {' --trace-name 'methodA'
+python "<Agent Skill Path>/code-trace-tree/scripts/trace_tree.py" ensure --file src/A.java --line 42 --content '.handleEmailTriggerRequest(' --trace-name 'api: handleEmailTriggerRequest'
+python "<Agent Skill Path>/code-trace-tree/scripts/trace_tree.py" ensure --file src/A.java --line 10 --content 'void methodA() {' --trace-name 'def: methodA'
 python "<Agent Skill Path>/code-trace-tree/scripts/trace_tree.py" ensure src/B.java 40 'void methodB() {' \
   --parent-id "$PARENT_ID" \
-  --trace-name 'methodB'
+  --trace-name 'call: methodB'
 python "<Agent Skill Path>/code-trace-tree/scripts/trace_tree.py" ensure --file src/C.java --line 20 --content 'void methodC() {' \
-  --parent-id "$ID_A" --parent-id "$ID_B" --trace-name 'methodC'
-python "<Agent Skill Path>/code-trace-tree/scripts/trace_tree.py" add --file src/A.java --line 10 --content 'void methodA() {' --trace-name 'methodA alt'
+  --parent-id "$ID_A" --parent-id "$ID_B" --trace-name 'def: methodC'
+python "<Agent Skill Path>/code-trace-tree/scripts/trace_tree.py" add --file src/A.java --line 10 --content 'void methodA() {' --trace-name 'def: methodA alt'
 python "<Agent Skill Path>/code-trace-tree/scripts/trace_tree.py" move --file src/B.java --line 40 --content 'void methodB() {' --parent '[]'
 python "<Agent Skill Path>/code-trace-tree/scripts/trace_tree.py" move --id "$NODE_ID" --parent []
 python "<Agent Skill Path>/code-trace-tree/scripts/trace_tree.py" delete --id <uuid>
@@ -587,22 +587,149 @@ still legacy (cp1252) or a wrapper interferes, set `$env:PYTHONIOENCODING = "utf
 session. Prefer **ASCII** (or simple Latin) for `--trace-name` / descriptions when the console is
 not UTF-8, so JSON status output cannot fail the process after a successful write.
 
-## Preferred code workflow format
+## Type prefix convention for trace point names
 
-* When generating a code workflow, nest by call flow: start from an entry method definition; under it put the calls made inside that method; under each call nest further calls made inside the callee (siblings for fan-out). Prefer call nesting over inserting a separate definition node for every hop. Pass that nest to `create_tree.py`. Do not `search` if not needed; do not `ensure` each child yourself.
+When inserting a trace point node, you may prefix its `traceName` with a short type tag so the tree is self-describing. The prefix is optional — a node without a prefix is perfectly valid. The prefix goes in `--trace-name` (or the JSON `name` field); the `traceType` (`LINE` / `FILE` / `DIRECTORY`) is separate and still required.
 
-  Example:
+| Prefix | Meaning | Anchors to | Example |
+|--------|---------|------------|---------|
+| `def:` | Definition (class, method, function) | definition line | `def: AClass`, `def: methodA` |
+| `call:` | Call site (where a method/function is invoked) | the call site line | `call: methodA` |
+| `api:` | HTTP/API request | the request line | `api: API request` |
+| `db-r:` | Database read / SELECT | the query line | `db-r: findById` |
+| `db-w:` | Database write / INSERT / UPDATE | the write line | `db-w: save` |
+| `db-d:` | Database delete / DELETE (logical or physical) | the delete line | `db-d: deleteById` |
+| `cache-r:` | Cache read / hit | the cache read line | `cache-r: getSession` |
+| `cache-w:` | Cache write / put | the cache write line | `cache-w: putSession` |
+| `cache-d:` | Cache delete / evict | the cache delete line | `cache-d: evictSession` |
+| `mq:` | Message queue / event publish | the publish line | `mq: OrderCreated` |
+| `loop:` | Loop / iteration over a collection | the loop line | `loop: skuItems` |
+| `impl:` | Concrete implementation dispatch | the implementation class/method line | `impl: StripeGateway.refund` |
 
-  ```text
-  method A definition
-    - method B call
-      - method C call  (inside B)
-      - method D call  (inside B)
-  ```
+## Preferred code workflow format (with type prefixes)
 
-* Keep trace point names simple and concise. Add descriptions only when additional context is needed.
-* Prefer **LINE** anchors whose trimmed text is **unique (or rare) in that file**. Avoid generic lines such as `}`, `return;`, or blank-looking braces. Duplicate content in the same file makes rebinding fragile; distinguish copies with `--line` only (ignore occurrence fields).
-* For multi-line calls, pass **`--line` and a distinctive substring** of that physical line (e.g. `.handleEmailTriggerRequest(`); the script stores the full trimmed line. Do not invent a logical “call name” that is not on one source line.
+### Example: payment / Process Refund
+
+```text
+==================================== payment / Process Refund
+def: RefundController.refund
+Validates refund requests and delegates execution to the refund service.
+└── call: RefundService.execute
+    Dispatches provider refunds, updates payment state, clears cache, and emits refund events.
+    └── def: RefundService.execute
+        Coordinates ledger lookup, gateway routing, persistence, and event publishing.
+        ├── db-r: paymentRepo.findByOrderId
+        │   tables: payments
+        ├── call: gateway.refund
+        │   ├── [channel = stripe]
+        │   │   └── impl: StripeGateway.refund
+        │   │       └── api: stripeApi.createRefund
+        │   │           POST https://api.stripe.com/v1/refunds  (await, timeout 5s)
+        │   └── [channel = alipay]
+        │       └── impl: AlipayGateway.refund
+        │           └── api: alipayApi.refund
+        │               POST https://api.alipay.com/v3/pay/transactions/out-trade-no/{id}/refunds  (await)
+        ├── db-w: paymentRepo.markRefunded
+        │   tables: payments, refund_records  (write tx)
+        ├── cache-d: invalidatePaymentCache
+        └── mq: RefundCompletedEvent
+```
+
+### Example: inventory / Reserve Stock
+
+```text
+==================================== inventory / Reserve Stock
+def: InventoryController.reserve
+Validates batch reservation requests and delegates to the inventory service.
+└── call: InventoryService.reserveBatch
+    Acquires a lock, checks SKU balances, stages reservations, and notifies the warehouse.
+    └── def: InventoryService.reserveBatch
+        Orchestrates lock acquisition, batch validation, DB writes, and webhook calls.
+        ├── cache-r: lockTokenCache.acquire
+        ├── db-r: stockRepo.findBySkuIds
+        │   tables: inventory_skus, inventory_reservations
+        ├── loop: skuItems
+        │   ├── [available < requested]
+        │   │   └── db-d: reservationRepo.deleteStaged
+        │   │       tables: inventory_reservations
+        │   └── [available >= requested]
+        │       └── fn: calcRemainingQty
+        ├── db-w: reservationRepo.insertBatch
+        │   tables: inventory_reservations, inventory_ledger  (write tx)
+        ├── cache-w: stockCache.setAvailable
+        ├── api: WarehouseWebhookClient.notifyReserved
+        │   POST https://wms.internal.example.com/v2/reservations  (await, timeout 2s)
+        └── mq: StockReservedEvent
+```
+
+### Rules
+
+**1. Header / Separator**
+
+Use a divider line to separate multiple workflows in a single description:
+
+```text
+==================================== <module> / <workflow-name>
+```
+
+If no module applies, omit it: `==================================== <workflow-name>`.
+
+**2. Tree Structure (4-char fixed width)**
+
+Use box-drawing tree lines with a fixed 4-character indentation per level:
+
+- `├──` — Intermediate child node (has siblings after it)
+- `└──` — Last child node
+- `│`   — Continuing vertical line (indent under a non-last ancestor)
+- blank — Indentation after a last child
+
+**3. Branching (no prefix)**
+
+Represent conditional or dispatch paths directly with square brackets, no `branch:` prefix:
+
+```text
+[<condition>]
+```
+
+Examples: `[stock insufficient]`, `[channel = stripe]`, `[else]`, `[default]`.
+
+Nest the branch execution subtree directly under the bracketed line.
+
+**4. Branching bias**
+
+For text workflow descriptions, prefer branching on polymorphic implementations (`impl:`) or distinct downstream calls/side-effect paths rather than expanding guard clauses, trivial validation errors, or local math conditions.
+
+**5. Multi-line details (indented, no `│` prefix)**
+
+Put descriptions and metadata on the next line, indented beneath the node or branch:
+
+- Branches: plain-text explanation beneath `[<condition>]`.
+- DB nodes: `tables: <table1>, <table2>  (<optional note>)` beneath `db-r:` / `db-w:` / `db-d:`.
+- API nodes: `<METHOD> <full-url>  (<optional note>)` beneath `api:`.
+
+**6. Workflow Description Rule**
+
+When a trace tree represents a workflow, add the text workflow description to the **root node** by default (covering the overall workflow, including its `==================================== <module> / <workflow-name>` header and full tree).
+
+Do **not** repeat the workflow description on child, branch, or intermediate nodes unless a specific node needs an isolated multi-line note (`tables:` for `db-r/w/d:`, `<METHOD> <full-url>` for `api:`, or a short plain-text explanation under `[<condition>]`).
+
+**7. Workflow Section Isolation**
+
+When updating a workflow description, only edit the target workflow section (`==================================== <module> / <workflow-name>`). Do **not** modify, remove, or reorder other unrelated workflow blocks that may be pasted in the same description — even if they belong to different modules or look out of scope.
+
+### Nesting guidance
+
+When generating a code workflow, nest by call flow: start from an entry definition; under it put the calls made inside that method; under each call nest further calls made inside the callee (siblings for fan-out). Prefer call nesting over inserting a separate definition node for every hop. Pass that nest to `create_tree.py`. Do not `search` if not needed; do not `ensure` each child yourself.
+
+The `call:` node anchors to the **call location** (the line where the call happens); the `def:` node anchors to the definition line.
+
+Pass that nest to `create_tree.py` with each node's `name` including the prefix (e.g. `"name": "call: methodA"`).
+
+Keep trace point names simple and concise. Add descriptions only when additional context is needed.
+
+Prefer **LINE** anchors whose trimmed text is **unique (or rare) in that file**. Avoid generic lines such as `}`, `return;`, or blank-looking braces. Duplicate content in the same file makes rebinding fragile; distinguish copies with `--line` only (ignore occurrence fields).
+
+For multi-line calls, pass **`--line`** and a distinctive substring of that physical line (e.g. `.handleEmailTriggerRequest(`); the script stores the full trimmed line. Do not invent a logical "call name" that is not on one source line.
 
 ## Edit plugin data action
 

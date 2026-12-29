@@ -4,5 +4,5 @@ set -e
 export NVM_DIR="$HOME/.nvm"
 [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
 nvm use 24.21.0
-cd /mnt/c/Users/saidake/Desktop/DevProjects/code-trace-tree-vscode/main
+cd /mnt/d/Desktop/DevProjects/code-trace-tree-vscode/main
 yarn run watch
