@@ -9,7 +9,7 @@
 
 # What's New
 
-- Fixed "There is no data provider registered that can provide view data." when opening the extension. Views stay hidden until `loadState()` completes and `viewsReady` is set, so the tree view is never revealed before its data provider is registered and the empty state is known.
+- Agent Skill: add type prefix convention for trace point node names; document preferred workflow format with multi-line descriptions, branching, and workflow section isolation.
 
 
 # Install the Extension with `vsix` file

@@ -1,3 +1,8 @@
+## v1.3.13
+
+- Agent Skill: add type prefix convention for trace point node names (`def:`, `call:`, `api:`, `db-r:`, `db-w:`, `db-d:`, `cache-r:`, `cache-w:`, `cache-d:`, `mq:`, `loop:`, `impl:`)
+- Agent Skill: document preferred workflow format with multi-line descriptions, branching (`[<condition>]`), and workflow section isolation
+
 ## v1.3.12
 
 - Fix: "There is no data provider registered can provide view data." when opening the extension. `viewsReady` is now set only after `loadState()` completes and corrects `showEmptyState`, so the tree view is never revealed before its data provider is registered and the empty state is known.
